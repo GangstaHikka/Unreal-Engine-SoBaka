@@ -21,6 +21,7 @@ void FRenderGraphTraceModule::OnAnalysisBegin(TraceServices::IAnalysisSession& I
 {
 	TSharedPtr<FRenderGraphProvider> RenderGraphProvider = MakeShared<FRenderGraphProvider>(InSession);
 	InSession.AddProvider(FRenderGraphProvider::ProviderName, RenderGraphProvider);
+	InSession.AddProvider(FName(TEXT("RedoxRenderGraph")), RenderGraphProvider);
 
 	InSession.AddAnalyzer(new FRenderGraphAnalyzer(InSession, *RenderGraphProvider));
 }

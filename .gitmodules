@@ -1,0 +1,3 @@
+[submodule "Engine/Source/Programs/XREDox"]
+	path = Engine/Source/Programs/XREDox
+	url = https://github.com/mad-ben/REDox.git

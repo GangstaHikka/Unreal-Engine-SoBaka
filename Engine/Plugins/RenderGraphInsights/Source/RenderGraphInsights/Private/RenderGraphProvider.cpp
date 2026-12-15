@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "RenderGraphProvider.h"
+#include "Dom/JsonObject.h"
 
 namespace UE
 {
@@ -236,6 +237,161 @@ void FRenderGraphProvider::AddGraphEnd()
 	const double EndTime = CurrentGraph->EndTime;
 	const uint64 EventId = GraphTimeline.EmplaceBeginEvent(CurrentGraph->StartTime, MoveTemp(CurrentGraph));
 	GraphTimeline.EndEvent(EventId, EndTime);
+}
+
+bool FRenderGraphProvider::CollectRedox(uint64& GraphIndex, uint64& ItemIndex, uint32 Limit, bool bDetail,
+	TArray<TSharedRef<FJsonObject>>& Records) const
+{
+	Session.ReadAccessCheck();
+	while (GraphIndex < GraphTimeline.GetEventCount() && Records.Num() < static_cast<int32>(Limit))
+	{
+		const FGraphPacket& Graph = *GraphTimeline.GetEvent(GraphIndex);
+		const uint64 PassEnd = 1 + Graph.Passes.Num();
+		const uint64 ScopeEnd = PassEnd + Graph.Scopes.Num();
+		const uint64 TextureEnd = ScopeEnd + Graph.Textures.Num();
+		const uint64 End = bDetail ? TextureEnd + Graph.Buffers.Num() : 1;
+		TSharedRef<FJsonObject> Object = MakeShared<FJsonObject>();
+		TSharedRef<FJsonObject> Attributes = MakeShared<FJsonObject>();
+		TSharedRef<FJsonObject> Links = MakeShared<FJsonObject>();
+		Object->SetStringField(TEXT("GraphId"), LexToString(GraphIndex));
+		Object->SetNumberField(TEXT("StartTimeSeconds"), Graph.StartTime);
+		Object->SetNumberField(TEXT("EndTimeSeconds"), Graph.EndTime);
+		Object->SetBoolField(TEXT("SyntheticTiming"), ItemIndex != 0);
+		auto Number = [&](const TCHAR* Key, auto Value) { Attributes->SetStringField(Key, LexToString(Value)); };
+		auto Flag = [&](const TCHAR* Key, bool Value) { Attributes->SetStringField(Key, Value ? TEXT("true") : TEXT("false")); };
+		auto Handle = [&](const TCHAR* Key, auto Value)
+		{
+			if (Value.IsValid())
+			{
+				Number(Key, Value.GetIndex());
+			}
+		};
+		auto Handles = [&](const TCHAR* Key, const auto& Values)
+		{
+			TArray<TSharedPtr<FJsonValue>> Ids;
+			for (auto Value : Values)
+			{
+				if (Value.IsValid())
+				{
+					Ids.Add(MakeShared<FJsonValueString>(LexToString(Value.GetIndex())));
+				}
+			}
+			Links->SetArrayField(Key, Ids);
+		};
+		const FResourcePacket* Resource = nullptr;
+		if (ItemIndex == 0)
+		{
+			Object->SetStringField(TEXT("Kind"), TEXT("RdgGraph"));
+			Object->SetStringField(TEXT("Name"), Graph.Name);
+			Number(TEXT("PassCount"), Graph.PassCount);
+			Number(TEXT("TextureCount"), Graph.Textures.Num());
+			Number(TEXT("BufferCount"), Graph.Buffers.Num());
+			uint64 CommitBytes = 0;
+			uint64 CapacityBytes = 0;
+			for (const auto& Range : Graph.TransientAllocationStats.MemoryRanges)
+			{
+				CommitBytes += Range.CommitSize;
+				CapacityBytes += Range.Capacity;
+			}
+			Number(TEXT("TransientCommitBytes"), CommitBytes);
+			Number(TEXT("TransientCapacityBytes"), CapacityBytes);
+		}
+		else if (ItemIndex < PassEnd)
+		{
+			const FPassPacket& Pass = Graph.Passes[ItemIndex - 1];
+			Object->SetStringField(TEXT("Kind"), TEXT("RdgPass"));
+			Object->SetStringField(TEXT("Name"), Pass.Name);
+			Handle(TEXT("PassId"), Pass.Handle);
+			Handle(TEXT("GraphicsForkPass"), Pass.GraphicsForkPass);
+			Handle(TEXT("GraphicsJoinPass"), Pass.GraphicsJoinPass);
+			Number(TEXT("Flags"), static_cast<uint32>(Pass.Flags));
+			Number(TEXT("Pipeline"), static_cast<uint32>(Pass.Pipeline));
+			Flag(TEXT("Culled"), Pass.bCulled);
+			Flag(TEXT("AsyncComputeBegin"), Pass.bAsyncComputeBegin);
+			Flag(TEXT("AsyncComputeEnd"), Pass.bAsyncComputeEnd);
+			Flag(TEXT("SkipRenderPassBegin"), Pass.bSkipRenderPassBegin);
+			Flag(TEXT("SkipRenderPassEnd"), Pass.bSkipRenderPassEnd);
+			Flag(TEXT("ParallelExecute"), Pass.bParallelExecute);
+			Flag(TEXT("ParallelExecuteBegin"), Pass.bParallelExecuteBegin);
+			Flag(TEXT("ParallelExecuteEnd"), Pass.bParallelExecuteEnd);
+			Flag(TEXT("ParallelExecuteAllowed"), Pass.bParallelExecuteAllowed);
+			Flag(TEXT("ParallelExecuteAsyncAllowed"), Pass.bParallelExecuteAsyncAllowed);
+			Handles(TEXT("Textures"), Pass.Textures);
+			Handles(TEXT("Buffers"), Pass.Buffers);
+		}
+		else if (ItemIndex < ScopeEnd)
+		{
+			const FScopePacket& Scope = Graph.Scopes[ItemIndex - PassEnd];
+			Object->SetStringField(TEXT("Kind"), TEXT("RdgScope"));
+			Object->SetStringField(TEXT("Name"), Scope.Name);
+			Object->SetNumberField(TEXT("Depth"), Scope.Depth);
+			Handle(TEXT("FirstPass"), Scope.FirstPass);
+			Handle(TEXT("LastPass"), Scope.LastPass);
+		}
+		else if (ItemIndex < TextureEnd)
+		{
+			const FTexturePacket& Texture = Graph.Textures[ItemIndex - ScopeEnd];
+			Resource = &Texture;
+			Object->SetStringField(TEXT("Kind"), TEXT("RdgTexture"));
+			Handle(TEXT("ResourceId"), Texture.Handle);
+			Handle(TEXT("PreviousOwner"), Texture.PrevousOwnerHandle);
+			Handle(TEXT("NextOwner"), Texture.NextOwnerHandle);
+			Number(TEXT("Width"), Texture.Desc.Extent.X);
+			Number(TEXT("Height"), Texture.Desc.Extent.Y);
+			Number(TEXT("Depth"), Texture.Desc.Depth);
+			Number(TEXT("ArraySize"), Texture.Desc.ArraySize);
+			Number(TEXT("Mips"), Texture.Desc.NumMips);
+			Number(TEXT("Samples"), Texture.Desc.NumSamples);
+			Number(TEXT("Format"), static_cast<uint32>(Texture.Desc.Format));
+			Number(TEXT("Dimension"), static_cast<uint32>(Texture.Desc.Dimension));
+			Number(TEXT("CreateFlags"), static_cast<uint64>(Texture.Desc.Flags));
+		}
+		else
+		{
+			const FBufferPacket& Buffer = Graph.Buffers[ItemIndex - TextureEnd];
+			Resource = &Buffer;
+			Object->SetStringField(TEXT("Kind"), TEXT("RdgBuffer"));
+			Handle(TEXT("ResourceId"), Buffer.Handle);
+			Handle(TEXT("PreviousOwner"), Buffer.PrevousOwnerHandle);
+			Handle(TEXT("NextOwner"), Buffer.NextOwnerHandle);
+			Number(TEXT("BytesPerElement"), Buffer.Desc.BytesPerElement);
+			Number(TEXT("Elements"), Buffer.Desc.NumElements);
+			Number(TEXT("UsageFlags"), static_cast<uint32>(Buffer.Desc.Usage));
+		}
+		if (Resource)
+		{
+			Object->SetStringField(TEXT("Name"), Resource->Name);
+			Number(TEXT("SizeBytes"), Resource->SizeInBytes);
+			Handle(TEXT("FirstPass"), Resource->FirstPass);
+			Handle(TEXT("LastPass"), Resource->LastPass);
+			Handle(TEXT("TransientAcquirePass"), Resource->TransientAcquirePass);
+			Handle(TEXT("TransientDiscardPass"), Resource->TransientDiscardPass);
+			Flag(TEXT("External"), Resource->bExternal);
+			Flag(TEXT("Extracted"), Resource->bExtracted);
+			Flag(TEXT("Culled"), Resource->bCulled);
+			Flag(TEXT("TrackingSkipped"), Resource->bTrackingSkipped);
+			Flag(TEXT("Transient"), Resource->bTransient);
+			Flag(TEXT("TransientUntracked"), Resource->bTransientUntracked);
+			Flag(TEXT("TransientCacheHit"), Resource->bTransientCacheHit);
+			Handles(TEXT("Passes"), Resource->Passes);
+			TArray<TSharedPtr<FJsonValue>> Allocations;
+			for (const auto& Allocation : Resource->TransientAllocations)
+			{
+				Allocations.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT("%u:%llu:%llu"),
+					Allocation.MemoryRangeIndex, Allocation.OffsetMin, Allocation.OffsetMax)));
+			}
+			Links->SetArrayField(TEXT("TransientAllocationsRangeMinMax"), Allocations);
+		}
+		Object->SetObjectField(TEXT("Attributes"), Attributes);
+		Object->SetObjectField(TEXT("Links"), Links);
+		Records.Add(Object);
+		if (++ItemIndex >= End)
+		{
+			++GraphIndex;
+			ItemIndex = 0;
+		}
+	}
+	return GraphIndex < GraphTimeline.GetEventCount();
 }
 
 void FRenderGraphProvider::AddScope(FScopePacket InScope)

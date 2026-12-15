@@ -320,6 +320,8 @@ private:
 	static const FName ExportTimingEvents_EndTimeColumn;
 	static const FName ExportTimingEvents_DurationColumn;
 	static const FName ExportTimingEvents_DepthColumn;
+	// AK CHANGES - Vis Buffer: event name from its metadata (RDG pass names); empty for events without metadata.
+	static const FName ExportTimingEvents_EventNameColumn;
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

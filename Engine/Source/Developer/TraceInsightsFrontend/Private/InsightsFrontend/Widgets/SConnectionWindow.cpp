@@ -4,6 +4,7 @@
 
 #include "Async/TaskGraphInterfaces.h"
 #include "Internationalization/Internationalization.h"
+#include "Modules/ModuleManager.h"
 #include "SlateOptMacros.h"
 #include "SocketSubsystem.h"
 #include "Styling/StyleColors.h"
@@ -28,6 +29,8 @@
 // TraceInsightsFrontend
 #include "InsightsFrontend/Common/InsightsFrontendStyle.h"
 #include "InsightsFrontend/Common/Log.h"
+#include "InsightsFrontend/InsightsFrontendSettings.h"
+#include "InsightsFrontend/TraceInsightsFrontendModule.h"
 
 #define LOCTEXT_NAMESPACE "UE::Insights::SConnectionWindow"
 
@@ -622,6 +625,7 @@ FReply SConnectionWindow::StartUnrealInsightsDirectTrace_OnClicked()
 		CmdLine.Append(AdditionalParams.ToString());
 	}
 
+	FModuleManager::GetModuleChecked<FTraceInsightsFrontendModule>(TEXT("TraceInsightsFrontend")).GetSettings().AppendRedoxArguments(CmdLine);
 	UE_LOGF(LogInsightsFrontend, Log, "[TraceStore] Start analysis (in separate process) for a direct trace (listen on port %u)", Port);
 	FMiscUtils::OpenUnrealInsights(*CmdLine);
 

@@ -585,6 +585,19 @@ static void AppendMetadataToString(FString& InOutStr, const FString& InFormat, T
 	InOutStr.Append(Format);
 }
 
+// AK CHANGES - Vis Buffer: the timing events export (EventName column)
+void AppendTimingEventMetadataName(FString& InOutStr, const FString& InFormat, TArrayView<const uint8> InMetadata)
+{
+	if (InFormat.IsEmpty())
+	{
+		AppendMetadataToString(InOutStr, InMetadata);
+	}
+	else
+	{
+		AppendMetadataToString(InOutStr, InFormat, InMetadata);
+	}
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
 void AppendInfoToTimingEventDisplayName(

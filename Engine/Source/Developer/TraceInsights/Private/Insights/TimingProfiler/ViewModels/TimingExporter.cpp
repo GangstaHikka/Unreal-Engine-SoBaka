@@ -331,6 +331,10 @@ const FName FTimingExporter::ExportTimingEvents_StartTimeColumn("StartTime");
 const FName FTimingExporter::ExportTimingEvents_EndTimeColumn("EndTime");
 const FName FTimingExporter::ExportTimingEvents_DurationColumn("Duration");
 const FName FTimingExporter::ExportTimingEvents_DepthColumn("Depth");
+const FName FTimingExporter::ExportTimingEvents_EventNameColumn("EventName");
+
+// AK CHANGES - Vis Buffer
+void AppendTimingEventMetadataName(FString& InOutStr, const FString& InFormat, TArrayView<const uint8> InMetadata);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -346,6 +350,7 @@ void FTimingExporter::ExportTimingEvents_InitColumns() const
 		ExportTimingEventsColumns.Add(ExportTimingEvents_EndTimeColumn);
 		ExportTimingEventsColumns.Add(ExportTimingEvents_DurationColumn);
 		ExportTimingEventsColumns.Add(ExportTimingEvents_DepthColumn);
+		ExportTimingEventsColumns.Add(ExportTimingEvents_EventNameColumn);
 
 		ExportTimingEventsDefaultColumns.Add(ExportTimingEvents_ThreadIdColumn);
 		ExportTimingEventsDefaultColumns.Add(ExportTimingEvents_TimerIdColumn);
@@ -421,12 +426,12 @@ int32 FTimingExporter::ExportTimingEvents_WriteEvents(FExportTimingEventsInterna
 		const TraceServices::ITimingProfilerTimerReader& TimerReader = TimingProfilerProvider->GetTimerReader();
 
 		auto TimelineEnumerator =
-			[&Params, &TimingEventCount, &TimerReader]
+			[&Params, &TimingEventCount, &TimerReader, TimingProfilerProvider]
 			(const TraceServices::ITimingProfilerProvider::Timeline& Timeline)
 			{
 				// Iterate timing events.
 				Timeline.EnumerateEvents(Params.UserParams.IntervalStartTime, Params.UserParams.IntervalEndTime,
-					[&Params, &TimingEventCount, &TimerReader]
+					[&Params, &TimingEventCount, &TimerReader, TimingProfilerProvider]
 					(double EventStartTime, double EventEndTime, uint32 EventDepth, const TraceServices::FTimingProfilerEvent& Event)
 					{
 						if (!Params.UserParams.TimingEventFilter || Params.UserParams.TimingEventFilter(EventStartTime, EventEndTime, EventDepth, Event, &TimerReader))
@@ -490,6 +495,24 @@ int32 FTimingExporter::ExportTimingEvents_WriteEvents(FExportTimingEventsInterna
 									else if (Column == ExportTimingEvents_DepthColumn)
 									{
 										Params.Writer.AppendValue(EventDepth);
+									}
+									else if (Column == ExportTimingEvents_EventNameColumn)
+									{
+										// AK CHANGES - Vis Buffer: static metadata formatted with the timer's metadata spec
+										const TraceServices::FTimingProfilerTimer* Timer = TimerReader.GetTimer(Event.TimerIndex);
+
+										if (Timer != nullptr && int32(Event.TimerIndex) < 0)
+										{
+											const TraceServices::FMetadataSpec* MetadataSpec = Timer->HasValidMetadataSpecId() ? TimingProfilerProvider->GetMetadataSpec(Timer->MetadataSpecId) : nullptr;
+
+											FString Name;
+
+											AppendTimingEventMetadataName(Name, MetadataSpec ? MetadataSpec->Format : FString(), TimerReader.GetMetadata(Event.TimerIndex));
+
+											Name.TrimStartAndEndInline();
+
+											Params.Writer.AppendValue(*Name);
+										}
 									}
 								}
 							}

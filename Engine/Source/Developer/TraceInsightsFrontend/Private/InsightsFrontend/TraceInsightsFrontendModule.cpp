@@ -167,7 +167,9 @@ void FTraceInsightsFrontendModule::CreateFrontendWindow(const FCreateFrontendWin
 	const FVector2D ClientSize(1280.0f * DPIScaleFactor, 720.0f * DPIScaleFactor);
 
 	TSharedRef<SWindow> RootWindow = SNew(SWindow)
-		.Title(NSLOCTEXT("TraceInsightsModule", "UnrealInsightsBrowserAppName", "Unreal Insights Frontend"))
+		.Title(GetSettings().IsRedoxAvailable()
+			? NSLOCTEXT("TraceInsightsModule", "RedoxFrontendAppName", "Unreal Insights Frontend - REDox")
+			: NSLOCTEXT("TraceInsightsModule", "UnrealInsightsBrowserAppName", "Unreal Insights Frontend"))
 		.CreateTitleBar(!bEmbedTitleAreaContent)
 		.SupportsMaximize(true)
 		.SupportsMinimize(true)
