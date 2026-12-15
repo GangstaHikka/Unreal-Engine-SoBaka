@@ -5,6 +5,7 @@
 
 #include "DesktopPlatformModule.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Docking/TabManager.h"
 #include "Framework/MetaData/DriverMetaData.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "HAL/FileManager.h"
@@ -23,12 +24,15 @@
 #include "Widgets/Input/SComboButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SSearchBox.h"
+#include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSeparator.h"
+#include "Widgets/Layout/SUniformGridPanel.h"
 #include "Widgets/Notifications/SNotificationList.h"
 #include "Widgets/SToolTip.h"
+#include "Widgets/SWindow.h"
 #include "Widgets/Testing/SStarshipSuite.h" // for RestoreStarshipSuite()
 #include "Widgets/Text/STextBlock.h"
 
@@ -661,6 +665,25 @@ TSharedRef<SWidget> STraceStoreWindow::ConstructLoadPanel()
 
 	+ SHorizontalBox::Slot()
 	.AutoWidth()
+	.Padding(6.0f, 0.0f)
+	[
+		SNew(SComboButton)
+		.OnGetMenuContent(this, &STraceStoreWindow::MakeRedoxSettingsMenu)
+		.ToolTipText_Lambda([this]()
+		{
+			return FText::FromString(RedoxError.IsEmpty()
+				? TEXT("REDox automatically exports incoming trace-store sessions and opened traces.") : RedoxError);
+		})
+		.ButtonContent()
+		[
+			SNew(STextBlock)
+			.Text(this, &STraceStoreWindow::GetRedoxStatusText)
+			.ColorAndOpacity(this, &STraceStoreWindow::GetRedoxStatusColor)
+		]
+	]
+
+	+ SHorizontalBox::Slot()
+	.AutoWidth()
 	[
 		SNew(SButton)
 		.ButtonStyle(&FAppStyle::Get().GetWidgetStyle<FButtonStyle>("PrimaryButton"))
@@ -695,6 +718,313 @@ TSharedRef<SWidget> STraceStoreWindow::ConstructLoadPanel()
 	return Widget;
 }
 END_SLATE_FUNCTION_BUILD_OPTIMIZATION
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+
+BEGIN_SLATE_FUNCTION_BUILD_OPTIMIZATION
+TSharedRef<SWidget> STraceStoreWindow::MakeRedoxSettingsMenu()
+{
+	return SNew(SBox)
+	.WidthOverride(520.0f)
+	.Padding(12.0f)
+	[
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SVerticalBox)
+			.IsEnabled_Lambda([this]()
+			{
+				return RedoxState != TEXT("Starting") && RedoxState != TEXT("Ready") && RedoxState != TEXT("Live")
+					&& RedoxState != TEXT("Draining");
+			})
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SCheckBox)
+				.IsChecked_Lambda([this]() { return GetSettings().IsRedoxEnabled() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([this](ECheckBoxState State)
+				{
+					GetSettings().SetAndSaveRedoxEnabled(State == ECheckBoxState::Checked);
+					RefreshRedoxMode();
+				})
+				[
+					SNew(STextBlock)
+					.Text(LOCTEXT("RedoxEnabled", "Enable REDox live capture"))
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f)
+			[
+				SNew(STextBlock)
+				.Text(LOCTEXT("RedoxExecutable", "REDox.Unreal executable"))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.0f)
+				[
+					SNew(SEditableTextBox)
+					.Text_Lambda([this]() { return FText::FromString(GetSettings().GetRedoxExecutable()); })
+					.OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type)
+					{
+						GetSettings().SetAndSaveRedoxExecutable(Text.ToString().TrimStartAndEnd());
+						RefreshRedoxMode();
+					})
+				]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(6.0f, 0.0f)
+				[
+					SNew(SButton).Text(LOCTEXT("RedoxBrowseExe", "Browse..."))
+					.OnClicked_Lambda([this]()
+					{
+						TArray<FString> Files;
+						if (IDesktopPlatform* Desktop = FDesktopPlatformModule::Get())
+						{
+							const void* ParentWindow = FSlateApplication::Get().FindBestParentWindowHandleForDialogs(AsShared());
+							if (Desktop->OpenFileDialog(ParentWindow, TEXT("Select REDox.Unreal"), FPaths::GetPath(GetSettings().GetRedoxExecutable()),
+								TEXT("REDox.Unreal.exe"), TEXT("Executable (*.exe)|*.exe"), EFileDialogFlags::None, Files) && !Files.IsEmpty())
+							{
+								GetSettings().SetAndSaveRedoxExecutable(FPaths::ConvertRelativePathToFull(Files[0]));
+								RefreshRedoxMode();
+							}
+						}
+						return FReply::Handled();
+					})
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f)
+			[
+				SNew(STextBlock)
+				.Text(LOCTEXT("RedoxOutputDirectory", "Output folder"))
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.0f)
+				[
+					SNew(SEditableTextBox)
+					.Text_Lambda([this]() { return FText::FromString(GetSettings().GetRedoxOutputDirectory()); })
+					.OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type)
+					{
+						GetSettings().SetAndSaveRedoxOutputDirectory(Text.ToString().TrimStartAndEnd());
+					})
+				]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(6.0f, 0.0f)
+				[
+					SNew(SButton).Text(LOCTEXT("RedoxBrowseOutput", "Browse..."))
+					.OnClicked_Lambda([this]()
+					{
+						FString Directory;
+						if (IDesktopPlatform* Desktop = FDesktopPlatformModule::Get())
+						{
+							const void* ParentWindow = FSlateApplication::Get().FindBestParentWindowHandleForDialogs(AsShared());
+							if (Desktop->OpenDirectoryDialog(ParentWindow, TEXT("Select REDox output folder"), GetSettings().GetRedoxOutputDirectory(), Directory))
+							{
+								GetSettings().SetAndSaveRedoxOutputDirectory(Directory);
+							}
+						}
+						return FReply::Handled();
+					})
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
+			[
+				MakeRedoxExportPanel()
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f)
+		[
+			SNew(STextBlock)
+			.AutoWrapText(true)
+			.Text_Lambda([this]()
+			{
+				return FText::FromString(RedoxError.IsEmpty()
+					? TEXT("Launch your game normally. Incoming trace-store sessions are exported automatically with the selected categories. The LLM summary is written when the trace ends. Closing Insights finalizes the received data.") : RedoxError);
+			})
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SButton).Text(LOCTEXT("RedoxOpenOutput", "Open output folder"))
+			.OnClicked_Lambda([this]()
+			{
+				const FString Directory = RedoxArchive.IsEmpty() ? GetSettings().GetRedoxOutputDirectory() : FPaths::GetPath(RedoxArchive);
+				FPlatformProcess::ExploreFolder(*Directory);
+				return FReply::Handled();
+			})
+		]
+	];
+}
+END_SLATE_FUNCTION_BUILD_OPTIMIZATION
+
+BEGIN_SLATE_FUNCTION_BUILD_OPTIMIZATION
+TSharedRef<SWidget> STraceStoreWindow::MakeRedoxExportPanel()
+{
+	TSharedRef<SUniformGridPanel> Categories = SNew(SUniformGridPanel).SlotPadding(FMargin(0.0f, 2.0f, 12.0f, 2.0f));
+	int32 Index = 0;
+	for (const FRedoxExportCategory& Category : FInsightsFrontendSettings::GetRedoxExportCategories())
+	{
+		const TCHAR* Name = Category.Name;
+		Categories->AddSlot(Index % 2, Index / 2)
+		[
+			SNew(SCheckBox)
+			.ToolTipText(FText::FromString(Category.Tooltip))
+			.IsChecked_Lambda([this, Name]()
+			{
+				return GetSettings().IsRedoxExportEnabled(Name) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+			})
+			.OnCheckStateChanged_Lambda([this, Name](ECheckBoxState State)
+			{
+				GetSettings().SetAndSaveRedoxExportEnabled(Name, State == ECheckBoxState::Checked);
+			})
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Category.Label))
+			]
+		];
+		++Index;
+	}
+
+	auto Label = [](const FText& Text) -> TSharedRef<SWidget>
+	{
+		return SNew(STextBlock).Text(Text);
+	};
+
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[Label(LOCTEXT("RedoxExports", "Export"))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+		[Categories]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
+		[Label(LOCTEXT("RedoxExclude", "Exclude timers (wildcards, separated by ';')"))]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SEditableTextBox)
+			.ToolTipText(LOCTEXT("RedoxExcludeTooltip", "Scopes whose timer name matches are dropped from raw scopes and summaries. Their time still counts toward parent scopes."))
+			.Text_Lambda([this]() { return FText::FromString(GetSettings().GetRedoxExclude()); })
+			.OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type)
+			{
+				GetSettings().SetAndSaveRedoxExclude(Text.ToString().TrimStartAndEnd());
+			})
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
+		[Label(LOCTEXT("RedoxWaits", "Wait timers (wildcards, separated by ';')"))]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SEditableTextBox)
+			.ToolTipText(LOCTEXT("RedoxWaitsTooltip", "Timers treated as waiting or idle, not work: listed apart in summaries and never reported as long tasks. Names containing Wait or Sleep are always waits."))
+			.Text_Lambda([this]() { return FText::FromString(GetSettings().GetRedoxWaits()); })
+			.OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type)
+			{
+				GetSettings().SetAndSaveRedoxWaits(Text.ToString().TrimStartAndEnd());
+			})
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 0.0f)
+		[
+			SNew(SUniformGridPanel).SlotPadding(FMargin(0.0f, 2.0f, 12.0f, 2.0f))
+			+ SUniformGridPanel::Slot(0, 0)
+			[Label(LOCTEXT("RedoxMinScope", "Min CPU scope (us)"))]
+			+ SUniformGridPanel::Slot(1, 0)
+			[
+				SNew(SSpinBox<float>)
+				.ToolTipText(LOCTEXT("RedoxMinScopeTooltip", "Raw CPU scopes shorter than this are not exported. Summaries are unaffected. 0 keeps all."))
+				.MinValue(0.0f).MaxValue(100000.0f)
+				.Value_Lambda([this]() { return GetSettings().GetRedoxMinScopeUs(); })
+				.OnValueCommitted_Lambda([this](float Value, ETextCommit::Type) { GetSettings().SetAndSaveRedoxMinScopeUs(Value); })
+			]
+			+ SUniformGridPanel::Slot(0, 1)
+			[Label(LOCTEXT("RedoxHitch", "Hitch threshold (ms)"))]
+			+ SUniformGridPanel::Slot(1, 1)
+			[
+				SNew(SSpinBox<float>)
+				.ToolTipText(LOCTEXT("RedoxHitchTooltip", "Game frames longer than this are hitch candidates. 0 uses max(1.5 x median, median + 4 ms)."))
+				.MinValue(0.0f).MaxValue(10000.0f)
+				.Value_Lambda([this]() { return GetSettings().GetRedoxHitchMs(); })
+				.OnValueCommitted_Lambda([this](float Value, ETextCommit::Type) { GetSettings().SetAndSaveRedoxHitchMs(Value); })
+			]
+			+ SUniformGridPanel::Slot(0, 2)
+			[Label(LOCTEXT("RedoxTopTimers", "Top timers per group"))]
+			+ SUniformGridPanel::Slot(1, 2)
+			[
+				SNew(SSpinBox<int32>)
+				.ToolTipText(LOCTEXT("RedoxTopTimersTooltip", "Timers kept per thread group, by inclusive and by exclusive time."))
+				.MinValue(1).MaxValue(200)
+				.Value_Lambda([this]() { return GetSettings().GetRedoxTopTimers(); })
+				.OnValueCommitted_Lambda([this](int32 Value, ETextCommit::Type) { GetSettings().SetAndSaveRedoxTopTimers(Value); })
+			]
+			+ SUniformGridPanel::Slot(0, 3)
+			[Label(LOCTEXT("RedoxMaxHitches", "Hitch frames analysed"))]
+			+ SUniformGridPanel::Slot(1, 3)
+			[
+				SNew(SSpinBox<int32>)
+				.ToolTipText(LOCTEXT("RedoxMaxHitchesTooltip", "Slowest frames above the threshold that get a full breakdown."))
+				.MinValue(0).MaxValue(100)
+				.Value_Lambda([this]() { return GetSettings().GetRedoxMaxHitches(); })
+				.OnValueCommitted_Lambda([this](int32 Value, ETextCommit::Type) { GetSettings().SetAndSaveRedoxMaxHitches(Value); })
+			]
+		];
+}
+END_SLATE_FUNCTION_BUILD_OPTIMIZATION
+
+FText STraceStoreWindow::GetRedoxStatusText() const
+{
+	return FText::FromString(TEXT("REDox: ") + RedoxState);
+}
+
+FSlateColor STraceStoreWindow::GetRedoxStatusColor() const
+{
+	if (RedoxState == TEXT("Live") || RedoxState == TEXT("Draining"))
+	{
+		return FLinearColor(0.2f, 0.8f, 0.2f);
+	}
+	if (RedoxState == TEXT("Error"))
+	{
+		return FSlateColor(EStyleColor::Error);
+	}
+	return FSlateColor::UseForeground();
+}
+
+void STraceStoreWindow::RefreshRedoxMode()
+{
+	const bool bAvailable = GetSettings().IsRedoxAvailable();
+	RedoxError.Reset();
+	if (bAvailable)
+	{
+		const FRedoxStatus Status = FInsightsFrontendSettings::ReadRedoxStatus(GetSettings().GetRedoxStatusFile());
+		RedoxState = Status.State;
+		RedoxError = Status.Error;
+		RedoxArchive = Status.Archive;
+		auto GetPriority = [](const FString& State)
+		{
+			return (State == TEXT("Live") || State == TEXT("Draining")) ? 5 : State == TEXT("Ready") ? 4 : State == TEXT("Starting") ? 3
+				: State == TEXT("Error") ? 2 : State == TEXT("Configured") ? 0 : 1;
+		};
+		int32 Priority = GetPriority(RedoxState);
+		for (const TPair<uint32, FString>& Entry : RedoxSessionStatusFiles)
+		{
+			const FRedoxStatus SessionStatus = FInsightsFrontendSettings::ReadRedoxStatus(Entry.Value);
+			const int32 SessionPriority = GetPriority(SessionStatus.State);
+			if (SessionPriority >= Priority)
+			{
+				Priority = SessionPriority;
+				RedoxState = SessionStatus.State;
+				RedoxError = SessionStatus.Error;
+				RedoxArchive = SessionStatus.Archive;
+			}
+		}
+	}
+	else
+	{
+		RedoxState = TEXT("Disabled");
+		if (GetSettings().IsRedoxEnabled())
+		{
+			RedoxError = TEXT("Set a valid REDox.Unreal executable and output folder. Insights is running normally.");
+		}
+	}
+#if !WITH_EDITOR
+	if (TSharedPtr<SWindow> RootWindow = FGlobalTabmanager::Get()->GetRootWindow())
+	{
+		RootWindow->SetTitle(bAvailable ? LOCTEXT("RedoxFrontendTitle", "Unreal Insights Frontend - REDox")
+			: LOCTEXT("NormalFrontendTitle", "Unreal Insights Frontend"));
+	}
+#endif
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -1974,8 +2304,32 @@ void STraceStoreWindow::DisableAutoConnect()
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
+void STraceStoreWindow::StartRedoxForNewSessions()
+{
+	if (!GetSettings().IsRedoxAvailable())
+	{
+		return;
+	}
+	for (const TSharedPtr<FTraceViewModel>& Trace : TraceViewModels)
+	{
+		if (Trace->HasValidId() && !RedoxSessionStatusFiles.Contains(Trace->GetId())
+			&& (Trace->IsLive() || Trace->GetTimestamp() >= RedoxWatchStartTime))
+		{
+			UE_LOGF(LogInsightsFrontend, Log, "[REDox] Automatically exporting trace 0x%08X...", Trace->GetId());
+			OpenTraceSession(Trace->GetId(), true);
+		}
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+
 void STraceStoreWindow::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
 {
+	if (InCurrentTime - LastRedoxStatusPoll >= 1.0)
+	{
+		LastRedoxStatusPoll = InCurrentTime;
+		RefreshRedoxMode();
+	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1990,6 +2344,7 @@ bool STraceStoreWindow::CoreTick(float DeltaTime)
 		const uint64 WaitTime = static_cast<uint64>(0.5 / FPlatformTime::GetSecondsPerCycle64()); // 500ms
 		NextTimestamp = Time + WaitTime;
 		RefreshTraceList();
+		StartRedoxForNewSessions();
 
 		if (bFilterStatsTextIsDirty)
 		{
@@ -2213,6 +2568,10 @@ void STraceStoreWindow::OpenTraceFile(const FString& InTraceFile)
 	GetExtraCommandLineParams(ExtraCmdParams);
 	CmdLine += ExtraCmdParams;
 
+	if (GetSettings().AppendRedoxArguments(CmdLine))
+	{
+		FInsightsFrontendSettings::MarkRedoxStarting(GetSettings().GetRedoxStatusFile());
+	}
 	FMiscUtils::OpenUnrealInsights(*CmdLine);
 
 	SplashScreenOverlayTraceFile = FPaths::GetBaseFilename(InTraceFile);
@@ -2231,7 +2590,7 @@ void STraceStoreWindow::OpenTraceSession(TSharedPtr<FTraceViewModel> InTraceSess
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-void STraceStoreWindow::OpenTraceSession(uint32 InTraceId)
+void STraceStoreWindow::OpenTraceSession(uint32 InTraceId, bool bAutomaticRedox)
 {
 	uint32 StoreAddress = 0;
 	uint32 StorePort = 0;
@@ -2254,7 +2613,37 @@ void STraceStoreWindow::OpenTraceSession(uint32 InTraceId)
 	GetExtraCommandLineParams(ExtraCmdParams);
 	CmdLine += ExtraCmdParams;
 
-	FMiscUtils::OpenUnrealInsights(*CmdLine);
+	if (GetSettings().IsRedoxAvailable())
+	{
+		const FString* ExistingStatusFile = RedoxSessionStatusFiles.Find(InTraceId);
+		if (!ExistingStatusFile || FInsightsFrontendSettings::ReadRedoxStatus(*ExistingStatusFile).State == TEXT("Error"))
+		{
+			const FString StatusFile = FPaths::ChangeExtension(GetSettings().GetRedoxStatusFile(), TEXT(""))
+				+ FString::Printf(TEXT("-%08X-%s.ini"), InTraceId, *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+			GetSettings().AppendRedoxArguments(CmdLine, StatusFile);
+			FInsightsFrontendSettings::MarkRedoxStarting(StatusFile);
+			RedoxSessionStatusFiles.Add(InTraceId, StatusFile);
+		}
+	}
+	if (bAutomaticRedox)
+	{
+		CmdLine += TEXT(" -NoUI -AutoQuit");
+	}
+	if (!FMiscUtils::OpenUnrealInsights(*CmdLine))
+	{
+		if (const FString* StatusFile = RedoxSessionStatusFiles.Find(InTraceId))
+		{
+			FConfigFile Status;
+			Status.SetString(TEXT("REDox"), TEXT("State"), TEXT("Error"));
+			Status.SetString(TEXT("REDox"), TEXT("Error"), TEXT("Could not launch the Insights analysis process."));
+			Status.Write(*StatusFile);
+		}
+		return;
+	}
+	if (bAutomaticRedox)
+	{
+		return;
+	}
 
 	TSharedPtr<FTraceViewModel>* TraceSessionPtrPtr = TraceViewModelMap.Find(InTraceId);
 	if (TraceSessionPtrPtr)
@@ -2327,7 +2716,7 @@ TSharedRef<SWidget> STraceStoreWindow::MakeTraceListMenu()
 				Label,
 				TAttribute<FText>(), // no tooltip
 				FSlateIcon(),
-				FUIAction(FExecuteAction::CreateSP(this, &STraceStoreWindow::OpenTraceSession, Trace.GetId())),
+				FUIAction(FExecuteAction::CreateSP(this, &STraceStoreWindow::OpenTraceSession, Trace.GetId(), false)),
 				NAME_None,
 				EUserInterfaceActionType::Button);
 		}

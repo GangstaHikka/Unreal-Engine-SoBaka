@@ -6,6 +6,7 @@
 #include "CoreTypes.h"
 
 #include "Containers/Ticker.h"
+#include "Misc/DateTime.h"
 #include "Misc/FilterCollection.h"
 #include "Misc/TextFilter.h"
 #include "Widgets/SCompoundWidget.h"
@@ -123,6 +124,12 @@ private:
 	TSharedRef<SWidget> ConstructFiltersToolbar();
 	TSharedRef<SWidget> ConstructSessionsPanel();
 	TSharedRef<SWidget> ConstructLoadPanel();
+	TSharedRef<SWidget> MakeRedoxSettingsMenu();
+	TSharedRef<SWidget> MakeRedoxExportPanel();
+	void RefreshRedoxMode();
+	void StartRedoxForNewSessions();
+	FText GetRedoxStatusText() const;
+	FSlateColor GetRedoxStatusColor() const;
 	FText GetConnectionStatusTooltip() const;
 	const FSlateBrush* GetConnectionStatusIcon() const;
 	EVisibility VisibleIfConnected() const;
@@ -182,7 +189,7 @@ private:
 	void OpenTraceFile(const FString& InTraceFile);
 
 	void OpenTraceSession(TSharedPtr<FTraceViewModel> InTrace);
-	void OpenTraceSession(uint32 InTraceId);
+	void OpenTraceSession(uint32 InTraceId, bool bAutomaticRedox = false);
 
 	//////////////////////////////////////////////////
 	// Traces
@@ -379,6 +386,12 @@ private:
 
 private:
 	FTickerDelegate OnTick;
+	double LastRedoxStatusPoll = -1.0;
+	FDateTime RedoxWatchStartTime = FDateTime::UtcNow();
+	TMap<uint32, FString> RedoxSessionStatusFiles;
+	FString RedoxState = TEXT("Disabled");
+	FString RedoxError;
+	FString RedoxArchive;
 	FTSTicker::FDelegateHandle OnTickHandle;
 
 	/** The handle to the active update duration tick */

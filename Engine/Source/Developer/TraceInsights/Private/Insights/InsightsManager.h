@@ -41,10 +41,16 @@ namespace TraceServices
 class IUnrealInsightsModule;
 class FInsightsTestRunner;
 
+namespace X::Editor
+{
+	class FRedoxSessionExporter;
+}
+
 namespace UE::Insights
 {
 
 class SSessionInfoWindow;
+
 class FInsightsMenuBuilder;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -395,6 +401,7 @@ private:
 
 	/** The trace analysis session. */
 	TSharedPtr<const TraceServices::IAnalysisSession> Session;
+	TUniquePtr<X::Editor::FRedoxSessionExporter> RedoxExporter;
 
 	/** The stream type of the trace being analyzed. */
 	ETraceStreamType CurrentTraceStreamType = ETraceStreamType::Unknown;

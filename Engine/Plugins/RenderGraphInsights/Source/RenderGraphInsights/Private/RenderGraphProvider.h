@@ -4,6 +4,7 @@
 #pragma once
 
 #include "InsightsCore/Common/SimpleRtti.h"
+#include "Insights/Redox/IRedoxRenderGraphProvider.h"
 #include "Model/IntervalTimeline.h"
 #include "RenderGraphResources.h"
 #include "RHITransientResourceAllocator.h"
@@ -201,7 +202,7 @@ public:
 	}
 };
 
-class FRenderGraphProvider : public TraceServices::IProvider
+class FRenderGraphProvider : public X::Editor::IRedoxRenderGraphProvider
 {
 public:
 	static FName ProviderName;
@@ -210,6 +211,8 @@ public:
 
 	void AddGraph(const UE::Trace::IAnalyzer::FOnEventContext& Context, double& OutEndTime);
 	void AddGraphEnd();
+	virtual bool CollectRedox(uint64& GraphIndex, uint64& ItemIndex, uint32 Limit, bool bDetail,
+		TArray<TSharedRef<FJsonObject>>& Records) const override;
 	void AddScope(FScopePacket Scope);
 	void AddPass(FPassPacket Pass);
 	void AddTexture(FTexturePacket Texture);

@@ -14,7 +14,9 @@
 #include "Logging/MessageLog.h"
 #include "MessageLogModule.h"
 #include "Misc/CString.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 
@@ -40,6 +42,7 @@
 #include "Insights/InsightsStyle.h"
 #include "Insights/IUnrealInsightsModule.h"
 #include "Insights/Log.h"
+#include "Insights/Redox/RedoxSessionExporter.h"
 #include "Insights/Tests/InsightsTestRunner.h"
 #include "Insights/TimingProfiler/TimingProfilerManager.h"
 #include "Insights/Widgets/SSessionInfoWindow.h"
@@ -352,6 +355,12 @@ bool FInsightsManager::Tick(float DeltaTime)
 void FInsightsManager::UpdateSessionDuration()
 {
 	using namespace UE::Insights;
+	if (RedoxExporter && RedoxExporter->IsFinished() && RedoxExporter->IsStopRequested()
+		&& FParse::Param(FCommandLine::Get(), TEXT("NoUI")))
+	{
+		RequestEngineExit(TEXT("REDox owner closed; capture finalized."));
+		return;
+	}
 
 	if (Session.IsValid())
 	{
@@ -381,7 +390,7 @@ void FInsightsManager::UpdateSessionDuration()
 			}
 		}
 
-		if (bLocalIsAnalysisComplete && !bIsAnalysisComplete)
+		if (bLocalIsAnalysisComplete && !bIsAnalysisComplete && (!RedoxExporter || RedoxExporter->IsFinished()))
 		{
 			bIsAnalysisComplete = true;
 			AnalysisStopwatch.Update();
@@ -467,9 +476,14 @@ void FInsightsManager::CheckMemoryUsage()
 
 void FInsightsManager::ResetSession(bool bNotify)
 {
+	if (RedoxExporter)
+	{
+		RedoxExporter->Stop();
+	}
 	if (Session.IsValid())
 	{
 		Session->Stop(true);
+		RedoxExporter.Reset();
 		Session.Reset();
 
 		CurrentTraceStreamType = ETraceStreamType::Unknown;
@@ -525,6 +539,35 @@ void FInsightsManager::OnSessionChanged()
 	if (Session.IsValid())
 	{
 		FMessageLog(AnalysisLogListingName).NewPage(FText::FromString(Session->GetName()));
+		if (!RedoxExporter && FParse::Param(FCommandLine::Get(), TEXT("Redox")))
+		{
+			FString Executable;
+			FString OutputDirectory;
+			FString StatusFile;
+			FParse::Value(FCommandLine::Get(), TEXT("RedoxExe="), Executable);
+			FParse::Value(FCommandLine::Get(), TEXT("RedoxOutput="), OutputDirectory);
+			FParse::Value(FCommandLine::Get(), TEXT("RedoxStatus="), StatusFile);
+			if (OutputDirectory.IsEmpty())
+			{
+				OutputDirectory = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("REDox"));
+			}
+			// AK CHANGES - X:RE:Dox
+			if (Executable.IsEmpty())
+			{
+				Executable = FPaths::ConvertRelativePathToFull(
+					FPaths::Combine(FPaths::EngineDir(), TEXT("Binaries/DotNET/XREDox/REDox.Unreal.exe")));
+			}
+			TUniquePtr<X::Editor::FRedoxSessionExporter> Exporter = MakeUnique<X::Editor::FRedoxSessionExporter>();
+			if (Exporter->Start(Executable, OutputDirectory, StatusFile) && Exporter->Attach(Session))
+			{
+				RedoxExporter = MoveTemp(Exporter);
+				UE_LOG(TraceInsights, Log, TEXT("REDox attached to analysis session: %s"), Session->GetName());
+			}
+			else
+			{
+				UE_LOG(TraceInsights, Error, TEXT("REDox failed to attach. Normal Insights analysis will continue."));
+			}
+		}
 	}
 
 	SessionChangedEvent.Broadcast();
@@ -1027,6 +1070,10 @@ void FInsightsManager::UpdateAppTitle()
 				const FText AppTitle = FText::Format(LOCTEXT("UnrealInsightsAppNameFmt", "{0} - Unreal Insights"), FText::FromString(SessionName));
 				RootWindow->SetTitle(AppTitle);
 			}
+		}
+		if (RedoxExporter)
+		{
+			RootWindow->SetTitle(FText::FromString(RootWindow->GetTitle().ToString() + TEXT(" - REDox")));
 		}
 	}
 #endif
