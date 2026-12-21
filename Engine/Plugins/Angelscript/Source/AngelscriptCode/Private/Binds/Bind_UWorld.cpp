@@ -6,29 +6,6 @@
 #include "AngelscriptType.h"
 #include "AngelscriptBinds.h"
 
-AS_FORCE_LINK const FAngelscriptBinds::FBind Bind_WorldType((int32)FAngelscriptBinds::EOrder::Early, []
-{
-	auto WorldType_ = FAngelscriptBinds::Enum("EWorldType");
-	WorldType_["None"]			= EWorldType::None;
-	WorldType_["Game"]			= EWorldType::Game;
-	WorldType_["Editor"]		= EWorldType::Editor;
-	WorldType_["PIE"]			= EWorldType::PIE;
-	WorldType_["EditorPreview"]	= EWorldType::EditorPreview;
-	WorldType_["GamePreview"]	= EWorldType::GamePreview;
-	WorldType_["GameRPC"]		= EWorldType::GameRPC;
-	WorldType_["Inactive"]		= EWorldType::Inactive;
-});
-
-AS_FORCE_LINK const FAngelscriptBinds::FBind Bind_NetMode((int32)FAngelscriptBinds::EOrder::Early, []
-{
-	auto NetMode_ = FAngelscriptBinds::Enum("ENetMode");
-	NetMode_["NM_Client"] = ENetMode::NM_Client;
-	NetMode_["NM_DedicatedServer"] = ENetMode::NM_DedicatedServer;
-	NetMode_["NM_ListenServer"] = ENetMode::NM_ListenServer;
-	NetMode_["NM_Standalone"] = ENetMode::NM_Standalone;
-	NetMode_["NM_MAX"] = ENetMode::NM_MAX;
-});
-
 AS_FORCE_LINK const FAngelscriptBinds::FBind Bind_World((int32)FAngelscriptBinds::EOrder::Late, []
 {
 	FAngelscriptBinds::BindGlobalVariable("UObject __WorldContext", &FAngelscriptManager::CurrentWorldContext);
